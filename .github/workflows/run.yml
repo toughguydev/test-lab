@@ -1,0 +1,88 @@
+name: run
+on:
+  repository_dispatch:
+    types: [go]
+  workflow_dispatch:
+    inputs:
+      p:
+        description: input name
+        required: true
+      n:
+        description: number of jobs
+        required: true
+        default: "1"
+permissions:
+  contents: read
+jobs:
+  job-1:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      list: ${{ steps.s1.outputs.list }}
+    steps:
+      - id: s1
+        env:
+          N: ${{ github.event.client_payload.n || inputs.n }}
+        run: |
+          [[ "$N" =~ ^[0-9]{1,2}$ ]] && [ "$N" -ge 1 ] && [ "$N" -le 40 ] || { echo "job-1 fehler"; exit 1; }
+          echo "list=$(python3 -c 'import json,sys; print(json.dumps(list(range(1, int(sys.argv[1]) + 1))))' "$N")" >> "$GITHUB_OUTPUT"
+          echo "job-1 ok"
+  job-2:
+    needs: job-1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        i: ${{ fromJSON(needs.job-1.outputs.list) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+      - name: s1
+        run: bash run.sh tools
+      - name: s2
+        env:
+          K1: ${{ secrets.K1 }}
+          P: ${{ github.event.client_payload.p || inputs.p }}
+        run: bash run.sh input
+      - name: s3
+        run: bash run.sh go "${{ matrix.i }}"
+      - name: s4
+        if: always()
+        run: bash run.sh seal "${{ matrix.i }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: o-${{ matrix.i }}
+          path: ${{ runner.temp }}/o-${{ matrix.i }}.age
+          retention-days: 1
+          if-no-files-found: ignore
+  job-3:
+    needs: job-2
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: o-*
+          path: o
+          merge-multiple: true
+      - name: s1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          P: ${{ github.event.client_payload.p || inputs.p }}
+          RID: ${{ github.run_id }}
+        run: bash run.sh publish
