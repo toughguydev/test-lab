@@ -11,6 +11,10 @@ on:
         description: number of jobs
         required: true
         default: "1"
+      k:
+        description: cache name
+        required: false
+        default: none
 permissions:
   contents: read
 jobs:
@@ -27,8 +31,47 @@ jobs:
           [[ "$N" =~ ^[0-9]{1,2}$ ]] && [ "$N" -ge 1 ] && [ "$N" -le 40 ] || { echo "job-1 fehler"; exit 1; }
           echo "list=$(python3 -c 'import json,sys; print(json.dumps(list(range(1, int(sys.argv[1]) + 1))))' "$N")" >> "$GITHUB_OUTPUT"
           echo "job-1 ok"
+  job-0:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - id: s0
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/gc
+          key: ${{ github.event.client_payload.k || inputs.k || 'none' }}
+          lookup-only: true
+      - uses: actions/checkout@v4
+        if: steps.s0.outputs.cache-hit != 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        if: steps.s0.outputs.cache-hit != 'true'
+        with:
+          distribution: temurin
+          java-version: "25"
+      - name: s1
+        if: steps.s0.outputs.cache-hit != 'true'
+        run: bash run.sh tools
+      - name: s2
+        if: steps.s0.outputs.cache-hit != 'true'
+        env:
+          K1: ${{ secrets.K1 }}
+          P: ${{ github.event.client_payload.p || inputs.p }}
+        run: bash run.sh input
+      - name: s3
+        if: steps.s0.outputs.cache-hit != 'true'
+        env:
+          K: ${{ github.event.client_payload.k || inputs.k || 'none' }}
+        run: bash run.sh deps
+      - uses: actions/cache/save@v4
+        if: steps.s0.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/gc
+          key: ${{ github.event.client_payload.k || inputs.k || 'none' }}
   job-2:
-    needs: job-1
+    needs: [job-0, job-1]
+    if: always() && needs.job-1.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     strategy:
@@ -51,6 +94,10 @@ jobs:
           K1: ${{ secrets.K1 }}
           P: ${{ github.event.client_payload.p || inputs.p }}
         run: bash run.sh input
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/gc
+          key: ${{ github.event.client_payload.k || inputs.k || 'none' }}
       - name: s3
         run: bash run.sh go "${{ matrix.i }}"
       - name: s4

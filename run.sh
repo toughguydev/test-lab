@@ -8,8 +8,12 @@ bad() { echo "$1 fehler"; exit 1; }
 
 case "$STEP" in
   tools)
-    { sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libgl1-mesa-dri libegl1 age && pipx install portablemc==5.0.6; } > "$T/tools.log" 2>&1 \
-      && ok "tools" || bad "tools"
+    r=1
+    for t in 1 2 3; do
+      { sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libgl1-mesa-dri libegl1 age && pipx install --force portablemc==5.0.6; } > "$T/tools.log" 2>&1 && { r=0; break; }
+      [ "$t" -lt 3 ] && sleep $(( t * 30 ))
+    done
+    [ "$r" = 0 ] && ok "tools" || bad "tools"
     ;;
   input)
     # the only step that sees the key: decrypt, then remove the key file (the key is not in any later step's environment)
@@ -19,6 +23,13 @@ case "$STEP" in
         && mkdir -p "$W" && age -d -i "$T/k" "$T/p.bin" | tar -xzf - -C "$W"; } > "$T/input.log" 2>&1
     R=$?; shred -u "$T/k" 2>/dev/null || rm -f "$T/k"; rm -f "$T/p.bin"
     [ $R -eq 0 ] && ok "input" || bad "input"
+    ;;
+  deps)
+    [[ "${K:-}" =~ ^g[0-9a-f]{20}$ ]] || bad "job-0"
+    mkdir -p "$O"
+    (cd "$W" && bash job.sh deps "$O") > "$O/log.txt" 2>&1; R=$?
+    rm -rf "$W" "$O"
+    [ $R -eq 0 ] && ok "job-0" || bad "job-0"
     ;;
   go)
     N="${1:-}"; [[ "$N" =~ ^[0-9]{1,3}$ ]] || bad "job-?"
